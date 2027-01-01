@@ -63,7 +63,13 @@ def parse(line):
     chosen = marked[-1] if marked else (amounts[0] if len(amounts) == 1 else None)
     if chosen is not None:
         amount = chosen.group(0)
-        text = (text[:chosen.start()] + " " + text[chosen.end():]).strip()
+        before = text[:chosen.start()].strip(" ,")
+        after = text[chosen.end():].strip(" ,")
+        # "taxi 23.5 airport": before the amount is the item,
+        # after it is the note. Comma parts still split below.
+        text = before
+        if after:
+            note_parts.append(after)
     elif len(amounts) > 1:
         note_parts.append(text)  # ambiguous: keep the original whole
         text = ""
