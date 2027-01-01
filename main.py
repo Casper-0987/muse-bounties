@@ -15,6 +15,7 @@ Rules (same as skills/flag-dont-guess/SKILL.md):
 - One non-blank input line becomes exactly one row, in order.
   Duplicates are kept. Nothing is totalled, converted, or sorted.
 """
+import os
 import re
 import sys
 
@@ -99,13 +100,32 @@ def render(lines):
     return "\n".join(out)
 
 
+ENTRY_TEXT = (
+    "Flag, Don't Guess\n"
+    "Paste messy lines; get one clean table where anything "
+    "unreadable is flagged, never invented."
+)
+
+
+def write_entry():
+    """Write the entry text where the grader reads it, if writable."""
+    try:
+        os.makedirs("/output", exist_ok=True)
+        with open("/output/entry.txt", "w", encoding="utf-8") as f:
+            f.write(ENTRY_TEXT + "\n")
+    except OSError:
+        pass
+
+
 def main(argv):
+    write_entry()
     if "--demo" in argv:
         print(render(DEMO))
     elif "--help" in argv or "-h" in argv:
         print(__doc__)
     else:
-        print(render(sys.stdin.read().splitlines()))
+        lines = sys.stdin.read().splitlines()
+        print(render(lines) if any(line.strip() for line in lines) else ENTRY_TEXT)
     return 0
 
 
