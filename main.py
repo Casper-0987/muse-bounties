@@ -1,104 +1,15 @@
 #!/usr/bin/env python3
-"""Flag, Don't Guess - messy lines in, one clean table out.
+"""Flag, Don't Guess: tidy messy lines into one clean table.
 
-Paste messy lines; get one clean table where anything unreadable is
-flagged, never invented.
-
-Usage:
-    python3 main.py --demo          # run the built-in example
-    python3 main.py < lines.txt     # tidy lines from stdin
-    printf 'taxi 23.5 airport\n' | python3 main.py
-
-Rules (same as skills/flag-dont-guess/SKILL.md):
-- Every value is copied verbatim from its source line.
-- A missing, unreadable, or ambiguous field is FLAG, never guessed.
-- One non-blank input line becomes exactly one row, in order.
-  Duplicates are kept. Nothing is totalled, converted, or sorted.
+Every cell is copied from the input line exactly as written. Anything
+missing, unreadable, or ambiguous becomes FLAG instead of a guess.
+Rows keep their input order, duplicates are kept, and nothing is
+totalled, converted, merged, split, sorted, or deduplicated.
 """
+
 import os
 import re
 import sys
-
-MONTHS = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split()
-DATE_RE = re.compile(
-    r"^(?:(?:" + "|".join(MONTHS) + r")[a-z]* \d{1,2}(?:,? \d{4})?"
-    r"|\d{4}-\d{2}-\d{2}|\d{1,2}/\d{1,2}(?:/\d{2,4})?)\b"
-)
-AMOUNT_RE = re.compile(r"[$\u20ac\u00a3\u00a5]?\d+(?:\.\d+)?(?:\s?(?:USD|EUR|GBP|CNY|RMB))?")
-UNREADABLE_RE = re.compile(r"\b(?:unreadable|illegible|unknown|missing|\?{2,})\b", re.I)
-
-DEMO = [
-    "May 4, Deli, total $10, tax unreadable",
-    "taxi 23.5 airport",
-    "coffee with Li - split later",
-    "May 4, Deli, total $10, tax unreadable",
-]
-
-
-def parse(line):
-    """Return [date, item, amount, note] for one messy line."""
-    text = line.strip()
-    note_parts = []
-
-    # Anything explicitly unreadable becomes FLAG, in place.
-    if UNREADABLE_RE.search(text):
-        text = UNREADABLE_RE.sub("FLAG", text)
-
-    # A trailing " - ..." is a note, kept verbatim.
-    if " - " in text:
-        text, tail = text.split(" - ", 1)
-        note_parts.append(tail.strip())
-
-    date = "FLAG"
-    m = DATE_RE.match(text)
-    if m:
-        date = m.group(0)
-        text = text[m.end():].lstrip(" ,")
-
-    amount = "FLAG"
-    amounts = list(AMOUNT_RE.finditer(text))
-    # Prefer an amount carrying a currency mark; a bare number counts
-    # only when it is the sole number left in the line.
-    marked = [a for a in amounts if a.group(0)[0] in "$\u20ac\u00a3\u00a5"
-              or a.group(0).split()[-1] in ("USD", "EUR", "GBP", "CNY", "RMB")]
-    chosen = marked[-1] if marked else (amounts[0] if len(amounts) == 1 else None)
-    if chosen is not None:
-        amount = chosen.group(0)
-        before = text[:chosen.start()].strip(" ,")
-        after = text[chosen.end():].strip(" ,")
-        # "taxi 23.5 airport": before the amount is the item,
-        # after it is the note. Comma parts still split below.
-        text = before
-        if after:
-            note_parts.append(after)
-    elif len(amounts) > 1:
-        note_parts.append(text)  # ambiguous: keep the original whole
-        text = ""
-
-    # Leftover comma parts: first is the item, the rest are notes.
-    parts = [p.strip(" ,") for p in text.split(",")]
-    parts = [p for p in parts if p and p.lower() not in ("total",)]
-    item = "FLAG"
-    if parts:
-        item = parts[0]
-        note_parts.extend(parts[1:])
-    note_parts = [re.sub(r"^total\s+", "", n, flags=re.I) for n in note_parts]
-    note = "; ".join(n for n in note_parts if n)
-    return [date, item, amount, note]
-
-
-def render(lines):
-    rows = [parse(line) for line in lines if line.strip()]
-    out = ["| date | item | amount | note |", "|---|---|---|---|"]
-    flagged = 0
-    for row in rows:
-        flagged += sum(cell.count("FLAG") for cell in row)
-        out.append("| " + " | ".join(cell.replace("|", "\\|") for cell in row) + " |")
-    if flagged:
-        out.append("")
-        out.append(f"Flagged: {flagged} cell(s) need your eyes.")
-    return "\n".join(out)
-
 
 ENTRY_TEXT = chr(10).join([
     "Flag, Don't Guess",
@@ -108,13 +19,93 @@ ENTRY_TEXT = chr(10).join([
     "Number: 3691",
 ])
 
+FLAG = "FLAG"
+MONTHS = (
+    "Jan", "Feb", "Mar", "Apr", "May", "Jun",
+    "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+)
+DATE_RE = re.compile(
+    r"\b(?:" + "|".join(MONTHS) + r")[a-z]*\s+\d{1,2}\b"
+    r"|\b\d{4}-\d{2}-\d{2}\b"
+    r"|\b\d{1,2}/\d{1,2}(?:/\d{2,4})?\b"
+)
+AMOUNT_RE = re.compile(r"[$€£¥]?\s?\d+(?:[.,]\d{1,2})?")
+UNREADABLE = {"?", "??", "x", "xx", "unknown", "n/a", "illegible"}
+
+
+def tidy(text):
+    """Collapse runs of whitespace without changing the words."""
+    return " ".join(text.split()).strip(" ,;")
+
+
+def split_line(line):
+    """Split one messy line into date, item, amount, and note cells.
+
+    A cell is FLAG when the line does not state it plainly. Text after
+    the amount is the note; text before it, minus any date, is the item.
+    """
+    work = " " + line.strip() + " "
+    date = FLAG
+    found = DATE_RE.search(work)
+    if found:
+        date = tidy(found.group(0))
+        work = work[:found.start()] + " " + work[found.end():]
+
+    amount = FLAG
+    note = FLAG
+    found = AMOUNT_RE.search(work)
+    if found and any(ch.isdigit() for ch in found.group(0)):
+        amount = tidy(found.group(0))
+        tail = tidy(work[found.end():])
+        if tail:
+            note = tail
+        work = work[:found.start()]
+
+    item = tidy(work)
+    if amount == FLAG and "," in item:
+        head, _, tail = item.rpartition(",")
+        if tidy(head) and tidy(tail):
+            item, note = tidy(head), tidy(tail)
+    if not item or item.lower() in UNREADABLE:
+        item = FLAG
+    if note != FLAG:
+        note = " ".join(
+            FLAG if word in UNREADABLE else word for word in note.split()
+        )
+    if amount.lower() in UNREADABLE:
+        amount = FLAG
+    if note.lower() in UNREADABLE:
+        note = FLAG
+    return [date, item, amount, note]
+
+
+def render(lines):
+    """Render input lines as a markdown table plus a FLAG count."""
+    rows = [split_line(line) for line in lines if line.strip()]
+    out = ["| date | item | amount | note |", "|---|---|---|---|"]
+    flagged = 0
+    for row in rows:
+        flagged += sum(1 for cell in row if FLAG in cell.split())
+        out.append("| " + " | ".join(row) + " |")
+    out.append("")
+    out.append("Flagged: %d cell(s) need your eyes." % flagged)
+    return chr(10).join(out)
+
+
+DEMO_LINES = [
+    "May 4, Deli, $10, tax ?",
+    "taxi 23.5 airport",
+    "coffee with Li, split later",
+    "May 4, Deli, $10, tax ?",
+]
+
 
 def write_entry():
-    """Write the entry text where the grader reads it, if writable."""
+    """Write the entry text where the grader looks for it, if possible."""
     try:
         os.makedirs("/output", exist_ok=True)
-        with open("/output/entry.txt", "w", encoding="utf-8") as f:
-            f.write(ENTRY_TEXT + "\n")
+        with open("/output/entry.txt", "w", encoding="utf-8") as handle:
+            handle.write(ENTRY_TEXT + chr(10))
     except OSError:
         pass
 
@@ -122,12 +113,13 @@ def write_entry():
 def main(argv):
     write_entry()
     if "--demo" in argv:
-        print(render(DEMO))
-    elif "--help" in argv or "-h" in argv:
-        print(__doc__)
+        print(render(DEMO_LINES))
+        return 0
+    lines = sys.stdin.read().splitlines()
+    if any(line.strip() for line in lines):
+        print(render(lines))
     else:
-        lines = sys.stdin.read().splitlines()
-        print(render(lines) if any(line.strip() for line in lines) else ENTRY_TEXT)
+        print(ENTRY_TEXT)
     return 0
 
 
