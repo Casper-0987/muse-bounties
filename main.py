@@ -100,11 +100,11 @@ def render(lines):
     return "\n".join(out)
 
 
-ENTRY_TEXT = (
-    "Flag, Don't Guess\n"
-    "Paste messy lines; get one clean table where anything "
-    "unreadable is flagged, never invented."
-)
+ENTRY_TEXT = "Flag, Don't Guess
+Paste messy lines; get one clean table where anything unreadable is flagged, never invented.
+$9 once, only if the table saves you a chase
+Score: 80 out of 100
+Number: 3691"
 
 
 def write_entry():
